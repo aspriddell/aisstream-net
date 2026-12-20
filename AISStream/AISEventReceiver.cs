@@ -168,30 +168,20 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 // messages that fit in a single payload
                 if (result.EndOfMessage)
                 {
-                    await ProcessMessageAsync(buffer, result.Count);
+                    await ProcessMessageAsync(buffer.AsMemory(0, result.Count));
                     continue;
                 }
 
-                var tempBuffer = ArrayPool<byte>.Shared.Rent(8192);
+                var writer = new ArrayBufferWriter<byte>(8192);
+                writer.Write(buffer.AsSpan(0, result.Count));
 
-                try
+                while (!result.EndOfMessage)
                 {
-                    using var memoryStream = new MemoryStream(tempBuffer, 0, 0, true, true);
-
-                    memoryStream.Write(buffer, 0, result.Count);
-
-                    while (!result.EndOfMessage)
-                    {
-                        result = await _webSocket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
-                        memoryStream.Write(buffer, 0, result.Count);
-                    }
-
-                    await ProcessMessageAsync(memoryStream.GetBuffer(), (int)memoryStream.Length);
+                    result = await _webSocket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    writer.Write(buffer.AsSpan(0, result.Count));
                 }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(tempBuffer);
-                }
+
+                await ProcessMessageAsync(writer.WrittenMemory);
             }
             catch (OperationCanceledException)
             {
@@ -283,11 +273,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         _webSocket = null;
     }
 
-    private async ValueTask ProcessMessageAsync(byte[] data, int length)
+    private async ValueTask ProcessMessageAsync(ReadOnlyMemory<byte> data)
     {
         try
         {
-            var message = JsonSerializer.Deserialize(data.AsSpan(0, length), AISSerializerContext.Default.AISEvent);
+            var message = JsonSerializer.Deserialize(data.Span, AISSerializerContext.Default.AISEvent);
             if (message != null && (message.IsSupported || IncludeUnsupportedEvents))
             {
                 await _messagePipeline.Writer.WriteAsync(message, CancellationToken.None);
@@ -296,7 +286,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         catch (Exception e)
         {
             _logger?.LogError(e, "Failed to deserialize incoming message: {Message}", e.Message);
-            _logger?.LogDebug("Message content: {Content}", Encoding.UTF8.GetString(data.AsSpan(0, length)));
+            _logger?.LogDebug("Message content: {Content}", Encoding.UTF8.GetString(data.Span));
         }
     }
 
