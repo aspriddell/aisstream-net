@@ -35,6 +35,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     private AISSubscriptionRequestOptions? _subscriptionRequest;
 
     private volatile bool _isDisconnecting;
+    private volatile bool _isDisposed;
 
     private readonly string _apiKey;
     private readonly Uri _websocketUrl;
@@ -106,6 +107,8 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     public async Task ConnectAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
         await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 
         try
@@ -256,7 +259,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         const int maxAttempts = 5;
         var attempt = 0;
 
-        while (attempt < maxAttempts && !_isDisconnecting)
+        while (attempt < maxAttempts && !_isDisconnecting && !_isDisposed)
         {
             try
             {
@@ -357,6 +360,10 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     public void Dispose()
     {
+        _isDisconnecting = true;
+        _isDisposed = true;
+        _cts?.Cancel();
+
         _webSocket?.Dispose();
         _cts?.Dispose();
         _invoker.Dispose();
@@ -366,6 +373,24 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _isDisconnecting = true;
+        _isDisposed = true;
+        _cts?.Cancel();
+
+        if (_readLoopTask != null)
+        {
+            try
+            {
+                await _readLoopTask;
+            }
+            catch
+            {
+                // ignored
+            }
+
+            _readLoopTask = null;
+        }
+
         if (_webSocket != null) await CastAndDispose(_webSocket);
         if (_cts != null) await CastAndDispose(_cts);
 
