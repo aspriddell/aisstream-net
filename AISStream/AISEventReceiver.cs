@@ -30,6 +30,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     private ClientWebSocket? _webSocket;
     private CancellationTokenSource? _cts;
+    private CancellationTokenSource? _reconnectCts;
     private Task? _readLoopTask;
 
     private AISSubscriptionRequestOptions? _subscriptionRequest;
@@ -105,7 +106,15 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// </summary>
     public bool IncludeUnsupportedEvents { get; set; }
 
-    public async Task ConnectAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken = default)
+    public Task ConnectAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+        _reconnectCts?.Cancel();
+        return ConnectCoreAsync(options, cancellationToken);
+    }
+
+    private async Task ConnectCoreAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
@@ -256,16 +265,24 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             return;
         }
 
+        _reconnectCts?.Dispose();
+        _reconnectCts = new CancellationTokenSource();
+        var token = _reconnectCts.Token;
+
         const int maxAttempts = 5;
         var attempt = 0;
 
-        while (attempt < maxAttempts && !_isDisconnecting && !_isDisposed)
+        while (attempt < maxAttempts && !_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
         {
             try
             {
                 _logger?.LogDebug("Attempting websocket reconnect (attempt {attempt})", attempt + 1);
 
-                await ConnectAsync(request);
+                await ConnectCoreAsync(request, token);
+                break;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested || _isDisconnecting || _isDisposed)
+            {
                 break;
             }
             catch
@@ -273,7 +290,15 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 var delay = Math.Pow(2, attempt++);
 
                 _logger?.LogDebug("Reconnect attempt {attempt} failed, retrying in {delay} seconds...", attempt, delay);
-                await Task.Delay(TimeSpan.FromSeconds(delay));
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(delay), token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
@@ -307,6 +332,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     public async Task DisconnectAsync()
     {
         _isDisconnecting = true;
+        _reconnectCts?.Cancel();
         _cts?.Cancel();
 
         if (_readLoopTask != null)
@@ -362,9 +388,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     {
         _isDisconnecting = true;
         _isDisposed = true;
+        _reconnectCts?.Cancel();
         _cts?.Cancel();
 
         _webSocket?.Dispose();
+        _reconnectCts?.Dispose();
         _cts?.Dispose();
         _invoker.Dispose();
         _connectLock.Dispose();
@@ -375,6 +403,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     {
         _isDisconnecting = true;
         _isDisposed = true;
+        _reconnectCts?.Cancel();
         _cts?.Cancel();
 
         if (_readLoopTask != null)
@@ -392,6 +421,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         }
 
         if (_webSocket != null) await CastAndDispose(_webSocket);
+        if (_reconnectCts != null) await CastAndDispose(_reconnectCts);
         if (_cts != null) await CastAndDispose(_cts);
 
         await CastAndDispose(_invoker);
