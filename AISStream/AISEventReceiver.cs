@@ -99,6 +99,10 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// <summary>
     /// A (thread-safe, concurrent) channel of <see cref="AISEvent"/> objects received.
     /// </summary>
+    /// <remarks>
+    /// The channel completes only when the receiver is disposed.
+    /// Subscribe to <see cref="ConnectionStateChanged"/> to detect connection failures and manually reconnect/restart.
+    /// </remarks>
     public ChannelReader<AISEvent> EventStream => _messagePipeline.Reader;
 
     /// <summary>
@@ -106,15 +110,48 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// </summary>
     public bool IncludeUnsupportedEvents { get; set; }
 
+    /// <summary>
+    /// Current connection state of the receiver.
+    /// </summary>
+    public AISConnectionState ConnectionState
+    {
+        get;
+        private set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            ConnectionStateChanged?.Invoke(value);
+        }
+    } = AISConnectionState.Disconnected;
+
+    /// <summary>
+    /// Raised when <see cref="ConnectionState"/> changes.
+    /// </summary>
+    public event Action<AISConnectionState>? ConnectionStateChanged;
+
+    /// <summary>
+    /// Maximum number of automatic reconnect attempts after an unexpected disconnect. Defaults to 5.
+    /// </summary>
+    public int MaxReconnectAttempts { get; set; } = 5;
+
+    /// <summary>
+    /// Base delay used for exponential backoff between reconnect attempts. Defaults to 1 second.
+    /// </summary>
+    public TimeSpan ReconnectBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
+
     public Task ConnectAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
         _reconnectCts?.Cancel();
-        return ConnectCoreAsync(options, cancellationToken);
+        return ConnectCoreAsync(options, isReconnect: false, cancellationToken);
     }
 
-    private async Task ConnectCoreAsync(AISSubscriptionRequestOptions options, CancellationToken cancellationToken)
+    private async Task ConnectCoreAsync(AISSubscriptionRequestOptions options, bool isReconnect, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_isDisposed, this);
 
@@ -126,6 +163,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             if (_webSocket?.State != WebSocketState.Open)
             {
                 _isDisconnecting = false;
+
+                if (!isReconnect)
+                {
+                    ConnectionState = AISConnectionState.Connecting;
+                }
 
                 _cts?.Dispose();
                 _webSocket?.Dispose();
@@ -154,6 +196,8 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 _subscriptionRequest = options;
                 _logger?.LogInformation("Subscription request sent successfully.");
 
+                ConnectionState = AISConnectionState.Connected;
+
                 if (openedNewConnection)
                 {
                     _logger?.LogDebug("Starting read loop...");
@@ -168,6 +212,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                     _cts = null;
                     _webSocket?.Dispose();
                     _webSocket = null;
+                }
+
+                if (!isReconnect)
+                {
+                    ConnectionState = AISConnectionState.Disconnected;
                 }
 
                 throw;
@@ -269,9 +318,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         _reconnectCts = new CancellationTokenSource();
         var token = _reconnectCts.Token;
 
-        const int maxAttempts = 5;
+        var maxAttempts = Math.Max(0, MaxReconnectAttempts);
         var attempt = 0;
         Exception? lastException = null;
+
+        ConnectionState = AISConnectionState.Reconnecting;
 
         while (attempt < maxAttempts && !_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
         {
@@ -279,7 +330,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             {
                 _logger?.LogDebug("Attempting websocket reconnect (attempt {attempt})", attempt + 1);
 
-                await ConnectCoreAsync(request, token).ConfigureAwait(false);
+                await ConnectCoreAsync(request, isReconnect: true, token).ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || _isDisconnecting || _isDisposed)
@@ -289,13 +340,13 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             catch (Exception e)
             {
                 lastException = e;
-                var delay = Math.Pow(2, attempt++);
+                var delay = ReconnectBaseDelay * Math.Pow(2, attempt++);
 
-                _logger?.LogDebug(e, "Reconnect attempt {attempt} failed, retrying in {delay} seconds...", attempt, delay);
+                _logger?.LogDebug(e, "Reconnect attempt {attempt} failed, retrying in {delay}...", attempt, delay);
 
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(delay), token).ConfigureAwait(false);
+                    await Task.Delay(delay, token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -306,6 +357,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
         if (!_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
         {
+            ConnectionState = AISConnectionState.Faulted;
             // EventStream stays open, so that a later ConnectAsync can resume publishing to it
             _logger?.LogError(lastException, "Failed to reconnect to {url} after {maxAttempts} attempts.", _websocketUrl, maxAttempts);
         }
@@ -373,6 +425,8 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
         _webSocket?.Dispose();
         _webSocket = null;
+
+        ConnectionState = AISConnectionState.Disconnected;
     }
 
     private async ValueTask ProcessMessageAsync(ReadOnlyMemory<byte> data)
