@@ -149,7 +149,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 var serializedRequest = JsonSerializer.SerializeToUtf8Bytes(req, AISSerializerContext.Default.AISSubscriptionRequestBody);
 
                 _logger?.LogDebug("Sending subscription request to {url}...", _websocketUrl);
-                await _webSocket.SendAsync(serializedRequest, WebSocketMessageType.Binary, WebSocketMessageFlags.EndOfMessage, cancellationToken);
+                await _webSocket.SendAsync(serializedRequest, WebSocketMessageType.Binary, WebSocketMessageFlags.EndOfMessage, cancellationToken).ConfigureAwait(false);
 
                 _subscriptionRequest = options;
                 _logger?.LogInformation("Subscription request sent successfully.");
@@ -193,14 +193,14 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 {
                     _logger?.LogDebug("Received close message from server, closing connection...");
 
-                    await HandleDisconnectAsync();
+                    await HandleDisconnectAsync().ConfigureAwait(false);
                     break;
                 }
 
                 // messages that fit in a single payload
                 if (result.EndOfMessage)
                 {
-                    await ProcessMessageAsync(buffer.AsMemory(0, result.Count));
+                    await ProcessMessageAsync(buffer.AsMemory(0, result.Count)).ConfigureAwait(false);
                     continue;
                 }
 
@@ -215,7 +215,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         _logger?.LogDebug("Received close message from server, closing connection...");
-                        await HandleDisconnectAsync();
+                        await HandleDisconnectAsync().ConfigureAwait(false);
                         closedDuringMessage = true;
                         break;
                     }
@@ -228,20 +228,20 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                     break;
                 }
 
-                await ProcessMessageAsync(writer.WrittenMemory);
+                await ProcessMessageAsync(writer.WrittenMemory).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 _logger?.LogDebug("Read loop cancelled, closing connection...");
 
-                await HandleDisconnectAsync();
+                await HandleDisconnectAsync().ConfigureAwait(false);
                 break;
             }
             catch (Exception e)
             {
                 _logger?.LogWarning(e, "Exception in read loop ({message}), attempting to reconnect...", e.Message);
 
-                await HandleDisconnectAsync();
+                await HandleDisconnectAsync().ConfigureAwait(false);
                 break;
             }
         }
@@ -249,7 +249,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         if (!_isDisconnecting)
         {
             _logger?.LogDebug("Read loop ended unexpectedly, attempting to reconnect...");
-            await TryReconnectAsync();
+            await TryReconnectAsync().ConfigureAwait(false);
         }
         else
         {
@@ -279,7 +279,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             {
                 _logger?.LogDebug("Attempting websocket reconnect (attempt {attempt})", attempt + 1);
 
-                await ConnectCoreAsync(request, token);
+                await ConnectCoreAsync(request, token).ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || _isDisconnecting || _isDisposed)
@@ -295,7 +295,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(delay), token);
+                    await Task.Delay(TimeSpan.FromSeconds(delay), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -307,7 +307,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         if (!_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
         {
             // EventStream stays open, so that a later ConnectAsync can resume publishing to it
-            _logger?.LogError(lastException, "Failed to reconnect to {service} after {maxAttempts} attempts.", _service, maxAttempts);
+            _logger?.LogError(lastException, "Failed to reconnect to {url} after {maxAttempts} attempts.", _websocketUrl, maxAttempts);
         }
     }
 
@@ -323,12 +323,12 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             if (_webSocket.State == WebSocketState.CloseReceived)
             {
                 _logger?.LogDebug("Acknowledging server websocket close...");
-                await _webSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+                await _webSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None).ConfigureAwait(false);
             }
             else if (_webSocket.State == WebSocketState.Open)
             {
                 _logger?.LogDebug("Sending websocket close message...");
-                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch
@@ -347,7 +347,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         {
             try
             {
-                await _readLoopTask;
+                await _readLoopTask.ConfigureAwait(false);
             }
             catch
             {
@@ -363,7 +363,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
             try
             {
-                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Disconnect", CancellationToken.None);
+                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Disconnect", CancellationToken.None).ConfigureAwait(false);
             }
             catch
             {
@@ -382,7 +382,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             var message = JsonSerializer.Deserialize(data.Span, AISSerializerContext.Default.AISEvent);
             if (message != null && (message.IsSupported || IncludeUnsupportedEvents))
             {
-                await _messagePipeline.Writer.WriteAsync(message, CancellationToken.None);
+                await _messagePipeline.Writer.WriteAsync(message, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (Exception e)
@@ -418,7 +418,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         {
             try
             {
-                await _readLoopTask;
+                await _readLoopTask.ConfigureAwait(false);
             }
             catch
             {
@@ -428,12 +428,12 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             _readLoopTask = null;
         }
 
-        if (_webSocket != null) await CastAndDispose(_webSocket);
-        if (_reconnectCts != null) await CastAndDispose(_reconnectCts);
-        if (_cts != null) await CastAndDispose(_cts);
+        if (_webSocket != null) await CastAndDispose(_webSocket).ConfigureAwait(false);
+        if (_reconnectCts != null) await CastAndDispose(_reconnectCts).ConfigureAwait(false);
+        if (_cts != null) await CastAndDispose(_cts).ConfigureAwait(false);
 
-        await CastAndDispose(_invoker);
-        await CastAndDispose(_connectLock);
+        await CastAndDispose(_invoker).ConfigureAwait(false);
+        await CastAndDispose(_connectLock).ConfigureAwait(false);
 
         _messagePipeline.Writer.TryComplete();
 
@@ -442,7 +442,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         static async ValueTask CastAndDispose(IDisposable resource)
         {
             if (resource is IAsyncDisposable resourceAsyncDisposable)
-                await resourceAsyncDisposable.DisposeAsync();
+                await resourceAsyncDisposable.DisposeAsync().ConfigureAwait(false);
             else
                 resource.Dispose();
         }
