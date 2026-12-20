@@ -271,6 +271,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
         const int maxAttempts = 5;
         var attempt = 0;
+        Exception? lastException = null;
 
         while (attempt < maxAttempts && !_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
         {
@@ -279,17 +280,18 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 _logger?.LogDebug("Attempting websocket reconnect (attempt {attempt})", attempt + 1);
 
                 await ConnectCoreAsync(request, token);
-                break;
+                return;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || _isDisconnecting || _isDisposed)
             {
-                break;
+                return;
             }
-            catch
+            catch (Exception e)
             {
+                lastException = e;
                 var delay = Math.Pow(2, attempt++);
 
-                _logger?.LogDebug("Reconnect attempt {attempt} failed, retrying in {delay} seconds...", attempt, delay);
+                _logger?.LogDebug(e, "Reconnect attempt {attempt} failed, retrying in {delay} seconds...", attempt, delay);
 
                 try
                 {
@@ -297,9 +299,15 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    break;
+                    return;
                 }
             }
+        }
+
+        if (!_isDisconnecting && !_isDisposed && !token.IsCancellationRequested)
+        {
+            // EventStream stays open, so that a later ConnectAsync can resume publishing to it
+            _logger?.LogError(lastException, "Failed to reconnect to {service} after {maxAttempts} attempts.", _service, maxAttempts);
         }
     }
 
