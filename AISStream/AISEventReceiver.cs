@@ -110,6 +110,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
         try
         {
+            var openedNewConnection = false;
             if (_webSocket?.State != WebSocketState.Open)
             {
                 _isDisconnecting = false;
@@ -127,20 +128,38 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
                 _logger?.LogInformation("Performing websocket connection to {url}", _websocketUrl);
                 await _webSocket.ConnectAsync(_websocketUrl, _invoker, cancellationToken).ConfigureAwait(false);
-
-                _logger?.LogDebug("Starting read loop...");
-                _readLoopTask = Task.Run(() => ReadLoopAsync(_cts.Token));
+                openedNewConnection = true;
             }
 
-            _subscriptionRequest = options;
+            try
+            {
+                var req = options.CreateRequest(_apiKey);
+                var serializedRequest = JsonSerializer.SerializeToUtf8Bytes(req, AISSerializerContext.Default.AISSubscriptionRequestBody);
 
-            var req = _subscriptionRequest.CreateRequest(_apiKey);
-            var serializedRequest = JsonSerializer.SerializeToUtf8Bytes(req, AISSerializerContext.Default.AISSubscriptionRequestBody);
+                _logger?.LogDebug("Sending subscription request to {url}...", _websocketUrl);
+                await _webSocket.SendAsync(serializedRequest, WebSocketMessageType.Binary, WebSocketMessageFlags.EndOfMessage, cancellationToken);
 
-            _logger?.LogDebug("Sending subscription request to AISStream...");
-            await _webSocket.SendAsync(serializedRequest, WebSocketMessageType.Binary, WebSocketMessageFlags.EndOfMessage, cancellationToken);
+                _subscriptionRequest = options;
+                _logger?.LogInformation("Subscription request sent successfully.");
 
-            _logger?.LogInformation("AISStream subscription request sent successfully.");
+                if (openedNewConnection)
+                {
+                    _logger?.LogDebug("Starting read loop...");
+                    _readLoopTask = Task.Run(() => ReadLoopAsync(_cts!.Token));
+                }
+            }
+            catch
+            {
+                if (openedNewConnection)
+                {
+                    _cts?.Dispose();
+                    _cts = null;
+                    _webSocket?.Dispose();
+                    _webSocket = null;
+                }
+
+                throw;
+            }
         }
         finally
         {
