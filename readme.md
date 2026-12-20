@@ -11,13 +11,21 @@ AISStream.NET provides a memory-efficient client library for receiving AIS data 
 
 ### Usage
 > [!NOTE]
-> You will need an aisstream.io API key, which you can obtain by signing up on their website with a GitHub account.
+> You will need an API key for the service you want to connect to:
+> - **openwaters.io**: Create an account at [openwaters.io/ais](https://openwaters.io/ais/) to generate a free token.
+> - **aisstream.io**: Obtain an API key by signing up on their website with a GitHub account.
 
 1. Install the package via [NuGet](https://www.nuget.org/packages/AISStream.NET)
-2. Create an `AISEventReceiver` using your API key
+2. Create an `AISEventReceiver` using your API key (optionally passing `AISEventReceiver.OpenWatersWebsocketUrl`, `AISEventReceiver.AISStreamWebsocketUrl`, or a custom `Uri`; defaults to `AISEventReceiver.AISStreamWebsocketUrl`)
 3. Call `ConnectAsync` with your desired `AISSubscriptionRequestOptions`
 4. Await events from the `EventStream`, retrieving the `AISEvent.Message` property for each event
 5. Disconnect once finished using `DisconnectAsync`
+
+> [!TIP]
+> When connecting to an `openwaters.io` endpoint, a default `User-Agent` header identifying `AISStream.NET` is sent automatically to satisfy Open Waters' User-Agent policy. You can override it with your own app name, version, and contact info via the `userAgent` constructor parameter:
+> ```csharp
+> var client = new AISEventReceiver("your_api_key_here", AISEventReceiver.OpenWatersWebsocketUrl, userAgent: "my-app/1.0 (you@example.org)");
+> ```
 
 ```csharp
 public static class Program 
@@ -28,8 +36,8 @@ public static class Program
         // if used in a worker, this token would be cancelled in the StopAsync method
         using var cancellationTokenSource = new CancellationTokenSource();
         
-        // create event receiver with api key from aisstream.io
-        var client = new AISEventReceiver("your_api_key_here");
+        // create event receiver with api key (defaults to AISEventReceiver.AISStreamWebsocketUrl; pass AISEventReceiver.OpenWatersWebsocketUrl for openwaters.io)
+        var client = new AISEventReceiver("your_api_key_here", AISEventReceiver.OpenWatersWebsocketUrl);
         var options = new AISSubscriptionRequestOptions 
         {
             BoundingBoxes = [BoundingBox.World],

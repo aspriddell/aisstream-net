@@ -11,11 +11,22 @@ using Microsoft.Extensions.Logging;
 namespace AISStream;
 
 /// <summary>
-/// Represents a client-side connection to the aisstream.io websocket for receiving events.
+/// Represents a client-side connection to an AIS streaming websocket (aisstream.io, openwaters.io, or a compatible endpoint) for receiving events.
 /// </summary>
 public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 {
-    private static readonly Uri WebsocketUrl = new("wss://stream.aisstream.io/v0/stream");
+    /// <summary>
+    /// The default aisstream.io WebSocket endpoint (<c>wss://stream.aisstream.io/v0/stream</c>).
+    /// </summary>
+    public static readonly Uri AISStreamWebsocketUrl = new("wss://stream.aisstream.io/v0/stream");
+
+    /// <summary>
+    /// The openwaters.io aisstream-compatible WebSocket endpoint (<c>wss://ais.openwaters.io/v0/stream</c>).
+    /// </summary>
+    public static readonly Uri OpenWatersWebsocketUrl = new("wss://ais.openwaters.io/v0/stream");
+
+    private static readonly string DefaultUserAgent =
+        $"AISStream.NET/{typeof(AISEventReceiver).Assembly.GetName().Version?.ToString(3) ?? "1.0"}";
 
     private ClientWebSocket? _webSocket;
     private CancellationTokenSource? _cts;
@@ -25,6 +36,8 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     private volatile bool _isDisconnecting;
 
     private readonly string _apiKey;
+    private readonly Uri _websocketUrl;
+    private readonly string? _userAgent;
     private readonly ILogger? _logger;
     private readonly HttpMessageInvoker _invoker;
     private readonly Channel<AISEvent> _messagePipeline;
@@ -32,18 +45,41 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     private readonly SemaphoreSlim _connectLock = new(1, 1);
 
     /// <summary>
-    /// Creates a new instance of the <see cref="AISEventReceiver"/> class.
+    /// Creates a new instance of the <see cref="AISEventReceiver"/> class configured for <see cref="AISStreamWebsocketUrl"/>.
     /// </summary>
-    /// <param name="apiKey">The api key to use with connections to the aisstream service.</param>
+    /// <param name="apiKey">The api key to use with connections to the service.</param>
     /// <param name="options">(optional) configuration for the <see cref="Channel"/> used to publish updates to</param>
     /// <param name="handler">(optional) custom <see cref="HttpMessageHandler"/> to use with the websocket</param>
     /// <param name="disposeHandler">(optional) if <see cref="handler"/> is set, whether to call <see cref="HttpMessageHandler.Dispose"/> when the current instance is disposed.</param>
     /// <param name="logger">(optional) logger to receive diagnostic messages</param>
     public AISEventReceiver(string apiKey, UnboundedChannelOptions? options = null, HttpMessageHandler? handler = null, bool disposeHandler = true, ILogger? logger = null)
+        : this(apiKey, AISStreamWebsocketUrl, options, handler, disposeHandler, logger)
+    {
+    }
+
+    /// <summary>
+    /// Creates a new instance of the <see cref="AISEventReceiver"/> class.
+    /// </summary>
+    /// <param name="apiKey">The api key to use with connections to the service.</param>
+    /// <param name="websocketUrl">The WebSocket endpoint URL to connect to (e.g. <see cref="AISStreamWebsocketUrl"/> or <see cref="OpenWatersWebsocketUrl"/>).</param>
+    /// <param name="options">(optional) configuration for the <see cref="Channel"/> used to publish updates to</param>
+    /// <param name="handler">(optional) custom <see cref="HttpMessageHandler"/> to use with the websocket</param>
+    /// <param name="disposeHandler">(optional) if <see cref="handler"/> is set, whether to call <see cref="HttpMessageHandler.Dispose"/> when the current instance is disposed.</param>
+    /// <param name="logger">(optional) logger to receive diagnostic messages</param>
+    /// <param name="userAgent">(optional) custom <c>User-Agent</c> header to send on the websocket handshake. Defaults to an <c>AISStream.NET</c> identifier when connecting to an <c>openwaters.io</c> endpoint.</param>
+    public AISEventReceiver(string apiKey, Uri websocketUrl, UnboundedChannelOptions? options = null, HttpMessageHandler? handler = null, bool disposeHandler = true, ILogger? logger = null, string? userAgent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
+        ArgumentNullException.ThrowIfNull(websocketUrl);
 
         _apiKey = apiKey;
+        _websocketUrl = websocketUrl;
+        _userAgent = !string.IsNullOrWhiteSpace(userAgent)
+            ? userAgent
+            : websocketUrl.Host.Equals("openwaters.io", StringComparison.OrdinalIgnoreCase) ||
+              websocketUrl.Host.EndsWith(".openwaters.io", StringComparison.OrdinalIgnoreCase)
+                ? DefaultUserAgent
+                : null;
         _logger = logger;
         _invoker = handler != null ? new HttpMessageInvoker(handler, disposeHandler) : new HttpMessageInvoker(new SocketsHttpHandler());
         _messagePipeline = Channel.CreateUnbounded<AISEvent>(options ?? new UnboundedChannelOptions
@@ -51,6 +87,11 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
             SingleWriter = true
         });
     }
+
+    /// <summary>
+    /// The WebSocket endpoint URL this receiver is configured to connect to.
+    /// </summary>
+    public Uri WebsocketUrl => _websocketUrl;
 
     /// <summary>
     /// A (thread-safe, concurrent) channel of <see cref="AISEvent"/> objects received.
@@ -78,8 +119,13 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 _cts = new CancellationTokenSource();
                 _webSocket = new ClientWebSocket();
 
-                _logger?.LogInformation("Performing websocket connection to {url}", WebsocketUrl);
-                await _webSocket.ConnectAsync(WebsocketUrl, _invoker, cancellationToken).ConfigureAwait(false);
+                if (_userAgent != null)
+                {
+                    _webSocket.Options.SetRequestHeader("User-Agent", _userAgent);
+                }
+
+                _logger?.LogInformation("Performing websocket connection to {url}", _websocketUrl);
+                await _webSocket.ConnectAsync(_websocketUrl, _invoker, cancellationToken).ConfigureAwait(false);
 
                 _logger?.LogDebug("Starting read loop...");
                 _ = Task.Factory.StartNew(() => ReadLoopAsync(_cts.Token), TaskCreationOptions.LongRunning);
