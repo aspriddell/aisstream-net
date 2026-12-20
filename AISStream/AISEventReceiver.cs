@@ -30,6 +30,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     private ClientWebSocket? _webSocket;
     private CancellationTokenSource? _cts;
+    private Task? _readLoopTask;
 
     private AISSubscriptionRequestOptions? _subscriptionRequest;
 
@@ -128,7 +129,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 await _webSocket.ConnectAsync(_websocketUrl, _invoker, cancellationToken).ConfigureAwait(false);
 
                 _logger?.LogDebug("Starting read loop...");
-                _ = Task.Factory.StartNew(() => ReadLoopAsync(_cts.Token), TaskCreationOptions.LongRunning);
+                _readLoopTask = Task.Run(() => ReadLoopAsync(_cts.Token));
             }
 
             _subscriptionRequest = options;
@@ -257,7 +258,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     private async Task HandleDisconnectAsync()
     {
-        if (_webSocket == null)
+        if (_isDisconnecting || _webSocket == null)
         {
             return;
         }
@@ -286,10 +287,32 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
         _isDisconnecting = true;
         _cts?.Cancel();
 
+        if (_readLoopTask != null)
+        {
+            try
+            {
+                await _readLoopTask;
+            }
+            catch
+            {
+                // ignored
+            }
+
+            _readLoopTask = null;
+        }
+
         if (_webSocket?.State == WebSocketState.Open)
         {
-            _logger?.LogInformation("Disconnecting from AISStream...");
-            await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Disconnect", CancellationToken.None);
+            _logger?.LogInformation("Disconnecting from {url}...", _websocketUrl);
+
+            try
+            {
+                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Disconnect", CancellationToken.None);
+            }
+            catch
+            {
+                // ignored
+            }
         }
 
         _webSocket?.Dispose();
