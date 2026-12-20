@@ -175,10 +175,25 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
                 var writer = new ArrayBufferWriter<byte>(8192);
                 writer.Write(buffer.AsSpan(0, result.Count));
 
+                var closedDuringMessage = false;
                 while (!result.EndOfMessage)
                 {
                     result = await _webSocket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        _logger?.LogDebug("Received close message from server, closing connection...");
+                        await HandleDisconnectAsync();
+                        closedDuringMessage = true;
+                        break;
+                    }
+
                     writer.Write(buffer.AsSpan(0, result.Count));
+                }
+
+                if (closedDuringMessage)
+                {
+                    break;
                 }
 
                 await ProcessMessageAsync(writer.WrittenMemory);
@@ -242,15 +257,23 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
     private async Task HandleDisconnectAsync()
     {
-        if (_webSocket?.State != WebSocketState.Open)
+        if (_webSocket == null)
         {
             return;
         }
 
         try
         {
-            _logger?.LogDebug("Sending websocket close message...");
-            await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+            if (_webSocket.State == WebSocketState.CloseReceived)
+            {
+                _logger?.LogDebug("Acknowledging server websocket close...");
+                await _webSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+            }
+            else if (_webSocket.State == WebSocketState.Open)
+            {
+                _logger?.LogDebug("Sending websocket close message...");
+                await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", CancellationToken.None);
+            }
         }
         catch
         {
