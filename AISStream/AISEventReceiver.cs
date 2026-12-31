@@ -18,6 +18,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// <summary>
     /// The default aisstream.io WebSocket endpoint (<c>wss://stream.aisstream.io/v0/stream</c>).
     /// </summary>
+    [Obsolete("aisstream.io shut down on 31st Dec 2026, and the endpoint is no longer functional")]
     public static readonly Uri AISStreamWebsocketUrl = new("wss://stream.aisstream.io/v0/stream");
 
     /// <summary>
@@ -25,8 +26,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// </summary>
     public static readonly Uri OpenWatersWebsocketUrl = new("wss://ais.openwaters.io/v0/stream");
 
-    private static readonly string DefaultUserAgent =
-        $"AISStream.NET/{typeof(AISEventReceiver).Assembly.GetName().Version?.ToString(3) ?? "1.0"}";
+    private static readonly string DefaultUserAgent = $"AISStream.NET/{typeof(AISEventReceiver).Assembly.GetName().Version?.ToString(3) ?? "1.0"}";
 
     private ClientWebSocket? _webSocket;
     private CancellationTokenSource? _cts;
@@ -55,6 +55,7 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
     /// <param name="handler">(optional) custom <see cref="HttpMessageHandler"/> to use with the websocket</param>
     /// <param name="disposeHandler">(optional) if <see cref="handler"/> is set, whether to call <see cref="HttpMessageHandler.Dispose"/> when the current instance is disposed.</param>
     /// <param name="logger">(optional) logger to receive diagnostic messages</param>
+    [Obsolete("aisstream.io shut down on 31st Dec 2026, consider switching to openwaters.io by passing AISEventReceiver.OpenWatersWebsocketUrl as the second parameter instead")]
     public AISEventReceiver(string apiKey, UnboundedChannelOptions? options = null, HttpMessageHandler? handler = null, bool disposeHandler = true, ILogger? logger = null)
         : this(apiKey, AISStreamWebsocketUrl, options, handler, disposeHandler, logger)
     {

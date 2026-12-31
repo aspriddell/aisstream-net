@@ -1,28 +1,25 @@
 # AISStream.NET
-An [aisstream.io](https://aisstream.io) client library for .NET
+An aisstream.io-compatible client library for .NET
 
 ## Overview
-AISStream.NET provides a memory-efficient client library for receiving AIS data from [aisstream.io](https://aisstream.io) with support for:
+AISStream.NET provides a memory-efficient client library originally designed for receiving AIS data from aisstream.io with support for:
 
 - Custom bounding boxes (including global coverage)
 - Filters for message types and MMSI numbers
 - Automatic websocket reconnection
 - Async processing for multiple concurrent readers
 
-### Usage
-> [!NOTE]
-> You will need an API key for the service you want to connect to:
-> - **openwaters.io**: Create an account at [openwaters.io/ais](https://openwaters.io/ais/) to generate a free token.
-> - **aisstream.io**: Obtain an API key by signing up on their website with a GitHub account.
+aisstream.io has shut down as of December 31st 2026. New keys can't be generated and existing ones no longer work. openwaters.io can act as a drop-in replacement and can be used with this library. Create an account at [openwaters.io/ais](https://openwaters.io/ais/) to generate a free token that can be used as an API key for use with this library.
 
+### Usage
 1. Install the package via [NuGet](https://www.nuget.org/packages/AISStream.NET)
-2. Create an `AISEventReceiver` using your API key (optionally passing `AISEventReceiver.OpenWatersWebsocketUrl`, `AISEventReceiver.AISStreamWebsocketUrl`, or a custom `Uri`; defaults to `AISEventReceiver.AISStreamWebsocketUrl`)
+2. Create an `AISEventReceiver` using your API key. Pass `AISEventReceiver.OpenWatersWebsocketUrl` to connect to the openwaters.io service 
 3. Call `ConnectAsync` with your desired `AISSubscriptionRequestOptions`
 4. Await events from the `EventStream`, retrieving the `AISEvent.Message` property for each event
 5. Disconnect once finished using `DisconnectAsync`
 
 > [!TIP]
-> When connecting to an `openwaters.io` endpoint, a default `User-Agent` header identifying `AISStream.NET` is sent automatically to satisfy Open Waters' User-Agent policy. You can override it with your own app name, version, and contact info via the `userAgent` constructor parameter:
+> When connecting to `openwaters.io`, a default `User-Agent` header identifying `AISStream.NET` is sent automatically (to satisfy Open Waters' User-Agent policy). You can override it with your own app name, version, and contact info via the `userAgent` constructor parameter:
 > ```csharp
 > var client = new AISEventReceiver("your_api_key_here", AISEventReceiver.OpenWatersWebsocketUrl, userAgent: "my-app/1.0 (you@example.org)");
 > ```
@@ -36,11 +33,11 @@ public static class Program
         // if used in a worker, this token would be cancelled in the StopAsync method
         using var cancellationTokenSource = new CancellationTokenSource();
         
-        // create event receiver with api key (defaults to AISEventReceiver.AISStreamWebsocketUrl; pass AISEventReceiver.OpenWatersWebsocketUrl for openwaters.io)
+        // create event receiver with api key
         var client = new AISEventReceiver("your_api_key_here", AISEventReceiver.OpenWatersWebsocketUrl);
         var options = new AISSubscriptionRequestOptions 
         {
-            BoundingBoxes = [BoundingBox.World],
+            BoundingBoxes = [BoundingBox.FromBounds(minLatitude: 48.4, minLongitude: -6.0, maxLatitude: 51.2, maxLongitude: 2.0)],
             FiltersMessageType = [AISMessageType.PositionReport, AISMessageType.ShipStaticData]
         };
         
