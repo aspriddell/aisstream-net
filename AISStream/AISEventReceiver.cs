@@ -77,12 +77,12 @@ public partial class AISEventReceiver : IAsyncDisposable, IDisposable
 
         _apiKey = apiKey;
         _websocketUrl = websocketUrl;
-        _userAgent = !string.IsNullOrWhiteSpace(userAgent)
-            ? userAgent
-            : websocketUrl.Host.Equals("openwaters.io", StringComparison.OrdinalIgnoreCase) ||
-              websocketUrl.Host.EndsWith(".openwaters.io", StringComparison.OrdinalIgnoreCase)
-                ? DefaultUserAgent
-                : null;
+        _userAgent = string.IsNullOrWhiteSpace(userAgent) switch
+        {
+            false => userAgent,
+            true when websocketUrl.Host.Equals("openwaters.io", StringComparison.OrdinalIgnoreCase) || websocketUrl.Host.EndsWith(".openwaters.io", StringComparison.OrdinalIgnoreCase) => DefaultUserAgent,
+            true => null
+        };
         _logger = logger;
         _invoker = handler != null ? new HttpMessageInvoker(handler, disposeHandler) : new HttpMessageInvoker(new SocketsHttpHandler());
         _messagePipeline = Channel.CreateUnbounded<AISEvent>(options ?? new UnboundedChannelOptions
